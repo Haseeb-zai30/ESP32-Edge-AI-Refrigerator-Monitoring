@@ -1,202 +1,159 @@
 /*
- * ESP32 Edge AI Refrigerator Monitoring - Inference Firmware
+ * Starter Inference + Wi-Fi Telemetry Sketch
+ * Project: ESP32 Edge AI Refrigerator Monitoring System
  *
- * Reads three analog channels (potentiometers in the Wokwi simulator),
- * converts them to the same feature ranges used by the dataset simulator,
- * collects the two samples required by the exported Edge Impulse impulse,
- * and runs on-device classification.
- *
- * Model input order (must match Edge Impulse training):
- *   1. temperature (C)
- *   2. humidity (%)
- *   3. illumination (lux)
- *
- * Wokwi / ESP32 pin mapping:
- *   GPIO 34 - temperature potentiometer
- *   GPIO 35 - humidity potentiometer
- *   GPIO 32 - illumination potentiometer
- *
- * Sampling configuration is taken from the exported model metadata:
- *   EI_CLASSIFIER_RAW_SAMPLE_COUNT        = 2
- *   EI_CLASSIFIER_RAW_SAMPLES_PER_FRAME   = 3
- *   EI_CLASSIFIER_INTERVAL_MS             = 1000
- *
- * Install the exported Edge Impulse Arduino library before compiling.
- * The generated model/library is subject to the license in its package.
+ * NOTE: Wi-Fi credentials, endpoint URL, and ADC-to-physical scaling are
+ * starter placeholders—update them to match your actual setup and replace
+ * simulated analog scaling with physical DHT22/LDR calibration when used on hardware.
  */
 
-#include <Arduino.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
 #include <refrigirator_ML_inferencing.h>
 
-// --------------------------- Hardware configuration -----------------------
-constexpr uint8_t TEMP_PIN  = 34;
-constexpr uint8_t HUM_PIN   = 35;
-constexpr uint8_t LIGHT_PIN = 32;
+// --- Starter Wi-Fi & Telemetry Configuration (Replace before use) ---
+static const char* WIFI_SSID     = "HABIBI";
+static const char* WIFI_PASSWORD = "@123@1234";
+static const char* TELEMETRY_URL = "http://YOUR_DASHBOARD_HOST/api/telemetry";
 
-constexpr uint32_t SERIAL_BAUD = 115200;
+// --- Pins & Sampling Configuration ---
+static const int TEMP_PIN = 34; // Analog input (matches documented temp pin)
+static const int HUM_PIN  = 32; // Analog input (verify against your wiring)
+static const int LIGHT_PIN = 35; // Analog input (verify against your wiring)
 
-// These ranges match the original Wokwi dataset-generation sketch.
+static const size_t FEATURES_PER_SAMPLE = 3; // temperature (°C), humidity (%), illumination (lux)
+static const size_t SAMPLES_PER_WINDOW  = EI_CLASSIFIER_RAW_SAMPLE_COUNT; // Expected: 2 at 1 Hz
+static const size_t TOTAL_FEATURE_COUNT = FEATURES_PER_SAMPLE * SAMPLES_PER_WINDOW; // Expected: 6
+static const unsigned long SAMPLE_INTERVAL_MS = 1000; // 1 Hz
 
-// The exported impulse expects 3 features per sample and 2 samples per window.
-static_assert(EI_CLASSIFIER_RAW_SAMPLES_PER_FRAME == 3,
-              "This firmware expects temperature, humidity and illumination.");
-static_assert(EI_CLASSIFIER_RAW_SAMPLE_COUNT == 2,
-              "Update the sampling loop if the exported model window changes.");
-static_assert(EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE == 6,
-              "Expected six raw values: two samples x three features.");
+static float feature_buffer[TOTAL_FEATURE_COUNT];
 
-struct SensorReading {
-    float temperatureC;
-    float humidityPct;
-    float illuminationLux;
-};
+// Starter scaling helper (replace with actual sensor calibration/driver)
+static void read_sample(float &temp_c, float &humidity_pct, float &lux) {
+  int raw_temp  = analogRead(TEMP_PIN);
+  int raw_hum   = analogRead(HUM_PIN);
+  int raw_light = analogRead(LIGHT_PIN);
 
-// --------------------------- Sensor acquisition ---------------------------
-float scaleAdcToRange(int raw, long minValue, long maxValue) {
-    // Match the original dataset sketch, which used Arduino map().
-    // map() uses integer arithmetic, so the resulting features are integer-valued.
-    return static_cast<float>(map(raw, 0, 4095, minValue, maxValue));
+  // Linear ADC (0..4095) scaling placeholders
+  temp_c       = (raw_temp / 4095.0f) * 30.0f;   // e.g., 0..30 °C placeholder
+  humidity_pct = (raw_hum / 4095.0f) * 100.0f;  // 0..100 %
+  lux          = (raw_light / 4095.0f) * 5000.0f; // 0..5000 lux
 }
 
-SensorReading readSensors() {
-    const int rawTemp  = analogRead(TEMP_PIN);
-    const int rawHum   = analogRead(HUM_PIN);
-    const int rawLight = analogRead(LIGHT_PIN);
-
-    SensorReading reading;
-    reading.temperatureC = scaleAdcToRange(rawTemp, 20, 50);
-    reading.humidityPct = scaleAdcToRange(rawHum, 20, 90);
-    reading.illuminationLux = scaleAdcToRange(rawLight, 0, 5000);
-    return reading;
+static int raw_feature_get_data(size_t offset, size_t length, float *out_ptr) {
+  memcpy(out_ptr, feature_buffer + offset, length * sizeof(float));
+  return 0;
 }
 
-void printReading(const SensorReading &reading, uint8_t sampleNumber) {
-    Serial.printf(
-        "Sample %u | Temperature: %.2f C | Humidity: %.2f %% | Illumination: %.2f lux\n",
-        sampleNumber,
-        reading.temperatureC,
-        reading.humidityPct,
-        reading.illuminationLux
-    );
+static void connect_wifi() {
+  if (WiFi.status() == WL_CONNECTED) {
+    return;
+  }
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  unsigned long start_attempt = millis();
+  while (WiFi.status() != WL_CONNECTED && (millis() - start_attempt) < 15000) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("Wi-Fi connected. IP: ");
+    Serial.println(WiFi.localIP());
+  } else {
+    Serial.println("Wi-Fi connection timed out; continuing local inference.");
+  }
 }
 
-// --------------------------- Edge Impulse inference -----------------------
-void runRefrigeratorInference() {
-    // Edge Impulse expects interleaved values in the exact feature order
-    // declared in EI_CLASSIFIER_FUSION_AXES_STRING.
-    float features[EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE] = {0.0f};
+static void send_telemetry(float temp_c, float humidity_pct, float lux,
+                           const char* label, float confidence) {
+  char payload[256];
+  snprintf(payload, sizeof(payload),
+           "{\"temp\":%.2f,\"humidity\":%.2f,\"light\":%.0f,\"status\":\"%s\",\"confidence\":%.4f}",
+           temp_c, humidity_pct, lux, label, confidence);
 
-    Serial.println();
-    Serial.println("Collecting sensor window...");
+  Serial.println(payload);
 
-    for (size_t sample = 0; sample < EI_CLASSIFIER_RAW_SAMPLE_COUNT; ++sample) {
-        const SensorReading reading = readSensors();
-        const size_t offset = sample * EI_CLASSIFIER_RAW_SAMPLES_PER_FRAME;
+  if (WiFi.status() != WL_CONNECTED) {
+    return;
+  }
 
-        features[offset]     = reading.temperatureC;
-        features[offset + 1] = reading.humidityPct;
-        features[offset + 2] = reading.illuminationLux;
-
-        printReading(reading, static_cast<uint8_t>(sample + 1));
-
-        // The model was trained with a 1 Hz sampling interval.
-        // Wait between sample frames, but not after the final sample.
-        if (sample + 1 < EI_CLASSIFIER_RAW_SAMPLE_COUNT) {
-            delay(EI_CLASSIFIER_INTERVAL_MS);
-        }
-    }
-
-    signal_t signal;
-    const int signalError = numpy::signal_from_buffer(
-        features,
-        EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE,
-        &signal
-    );
-
-    if (signalError != 0) {
-        Serial.printf("ERROR: Could not create inference signal (code %d).\n", signalError);
-        return;
-    }
-
-    ei_impulse_result_t result = {0};
-    const EI_IMPULSE_ERROR inferenceError = run_classifier(&signal, &result, false);
-
-    if (inferenceError != EI_IMPULSE_OK) {
-        Serial.printf("ERROR: run_classifier failed (code %d).\n", inferenceError);
-        return;
-    }
-
-    // Find the class with the highest model score.
-    size_t bestIndex = 0;
-    for (size_t i = 1; i < EI_CLASSIFIER_LABEL_COUNT; ++i) {
-        if (result.classification[i].value > result.classification[bestIndex].value) {
-            bestIndex = i;
-        }
-    }
-
-    const char *predictedLabel = result.classification[bestIndex].label;
-    const float confidence = result.classification[bestIndex].value;
-    const bool confident = confidence >= EI_CLASSIFIER_THRESHOLD;
-
-    Serial.println();
-    Serial.println("========== EDGE AI RESULT ==========");
-    for (size_t i = 0; i < EI_CLASSIFIER_LABEL_COUNT; ++i) {
-        Serial.printf("%-12s : %.5f\n",
-                      result.classification[i].label,
-                      result.classification[i].value);
-    }
-
-    if (confident) {
-        Serial.printf("Status       : %s\n", predictedLabel);
-    } else {
-        Serial.println("Status       : UNCERTAIN (below model threshold)");
-    }
-
-    Serial.printf("Confidence   : %.5f\n", confidence);
-    Serial.printf("DSP time     : %d ms\n", result.timing.dsp);
-    Serial.printf("Classify time: %d ms\n", result.timing.classification);
-    Serial.println("====================================");
-
-    // Machine-readable output for later dashboard/serial integration.
-    Serial.print("TELEMETRY_JSON:{\"prediction\":\"");
-    Serial.print(confident ? predictedLabel : "UNCERTAIN");
-    Serial.print("\",\"confidence\":");
-    Serial.print(confidence, 5);
-    Serial.print(",\"temperature_c\":");
-    Serial.print(features[EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE - 3], 2);
-    Serial.print(",\"humidity_pct\":");
-    Serial.print(features[EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE - 2], 2);
-    Serial.print(",\"illumination_lux\":");
-    Serial.print(features[EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE - 1], 2);
-    Serial.println("}");
+  HTTPClient http;
+  http.begin(TELEMETRY_URL);
+  http.addHeader("Content-Type", "application/json");
+  int http_code = http.POST(payload);
+  if (http_code > 0) {
+    Serial.printf("Telemetry HTTP status: %d\n", http_code);
+  } else {
+    Serial.printf("Telemetry POST failed: %s\n", http.errorToString(http_code).c_str());
+  }
+  http.end();
 }
 
-// --------------------------- Arduino entry points -------------------------
 void setup() {
-    Serial.begin(SERIAL_BAUD);
-    delay(1000);
+  Serial.begin(115200);
+  delay(1000);
 
-    analogReadResolution(12);
-    pinMode(TEMP_PIN, INPUT);
-    pinMode(HUM_PIN, INPUT);
-    pinMode(LIGHT_PIN, INPUT);
+  if (EI_CLASSIFIER_RAW_SAMPLES_PER_FRAME != FEATURES_PER_SAMPLE) {
+    Serial.printf("Warning: expected %u features/frame, model has %u\n",
+                  (unsigned)FEATURES_PER_SAMPLE,
+                  (unsigned)EI_CLASSIFIER_RAW_SAMPLES_PER_FRAME);
+  }
 
-    Serial.println();
-    Serial.println("ESP32 Edge AI Refrigerator Monitor");
-    Serial.println("-----------------------------------");
-    Serial.println("Sensor inputs: GPIO 34 / 35 / 32");
-    Serial.printf("Model sampling: %d samples at %d ms interval\n",
-                  EI_CLASSIFIER_RAW_SAMPLE_COUNT,
-                  EI_CLASSIFIER_INTERVAL_MS);
-    Serial.printf("Expected features: %s\n", EI_CLASSIFIER_FUSION_AXES_STRING);
-    Serial.println("Model labels: ANOMALY / NORMAL");
-    Serial.println("Starting inference...");
+  connect_wifi();
 }
 
 void loop() {
-    runRefrigeratorInference();
+  connect_wifi();
 
-    // Small pause between inference windows; sampling within each window
-    // remains at the model's configured 1 Hz interval.
-    delay(500);
+  float latest_temp = 0.0f;
+  float latest_hum  = 0.0f;
+  float latest_lux  = 0.0f;
+
+  // Collect 2 consecutive samples at 1 Hz (6 values total)
+  for (size_t s = 0; s < SAMPLES_PER_WINDOW; s++) {
+    unsigned long tick_start = millis();
+
+    float t, h, l;
+    read_sample(t, h, l);
+
+    size_t idx = s * FEATURES_PER_SAMPLE;
+    feature_buffer[idx + 0] = t;
+    feature_buffer[idx + 1] = h;
+    feature_buffer[idx + 2] = l;
+
+    latest_temp = t;
+    latest_hum  = h;
+    latest_lux  = l;
+
+    unsigned long elapsed = millis() - tick_start;
+    if (elapsed < SAMPLE_INTERVAL_MS) {
+      delay(SAMPLE_INTERVAL_MS - elapsed);
+    }
+  }
+
+  signal_t signal;
+  signal.total_length = TOTAL_FEATURE_COUNT;
+  signal.get_data = &raw_feature_get_data;
+
+  ei_impulse_result_t result = { 0 };
+  EI_IMPULSE_ERROR err = run_classifier(&signal, &result, false);
+  if (err != EI_IMPULSE_OK) {
+    Serial.printf("run_classifier failed (%d)\n", err);
+    return;
+  }
+
+  const char* best_label = "UNKNOWN";
+  float best_score = 0.0f;
+  for (size_t i = 0; i < EI_CLASSIFIER_LABEL_COUNT; i++) {
+    if (result.classification[i].value > best_score) {
+      best_score = result.classification[i].value;
+      best_label = result.classification[i].label;
+    }
+  }
+
+  send_telemetry(latest_temp, latest_hum, latest_lux, best_label, best_score);
 }
