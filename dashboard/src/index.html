@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Refrigerator Monitoring Dashboard (Starter)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div>
+        <h1>Refrigerator Monitoring Dashboard</h1>
+        <p class="subtitle">Starter UI for ESP32 Wi-Fi JSON telemetry &amp; TinyML classification</p>
+      </div>
+      <span id="status-badge" class="badge neutral">WAITING</span>
+    </header>
+
+    <section class="grid">
+      <article class="card">
+        <h2>Temperature</h2>
+        <p id="temp-value" class="metric">-- °C</p>
+      </article>
+      <article class="card">
+        <h2>Humidity</h2>
+        <p id="humidity-value" class="metric">-- %</p>
+      </article>
+      <article class="card">
+        <h2>Illumination</h2>
+        <p id="light-value" class="metric">-- lux</p>
+      </article>
+      <article class="card">
+        <h2>Model Confidence</h2>
+        <p id="confidence-value" class="metric">--</p>
+      </article>
+    </section>
+
+    <section class="panel">
+      <h2>Latest Telemetry Payload</h2>
+      <pre id="raw-json">{}</pre>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
