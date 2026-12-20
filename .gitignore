@@ -1,0 +1,15 @@
+# Wi-Fi credentials - never commit
+secrets.h
+
+# Exported Edge Impulse library / model: governed by the Edge Impulse license, do not redistribute.
+# Download it from your own Edge Impulse project (Deployment > Arduino library).
+ei-*.zip
+*-arduino-*-impulse-*.zip
+*_inferencing/
+*_inferencing.zip
+
+# Local build / test output
+build/
+*.log
+__pycache__/
+.DS_Store

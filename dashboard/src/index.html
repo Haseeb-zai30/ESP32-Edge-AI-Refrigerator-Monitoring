@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Edge AI Refrigerator Monitor</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div>
+        <h1>Edge AI Refrigerator Telemetry</h1>
+        <p class="subtitle">Live view of the ESP32 TinyML classification (NORMAL / ANOMALY)</p>
+      </div>
+      <span id="source-badge" class="chip">NOT CONNECTED</span>
+    </header>
+
+    <section class="panel controls">
+      <label for="esp-url">ESP32 endpoint</label>
+      <input id="esp-url" type="text" value="http://10.10.0.2/data" spellcheck="false" />
+      <button id="btn-http" type="button">Connect (Wi-Fi / HTTP)</button>
+      <button id="btn-serial" type="button">Connect (USB serial)</button>
+      <button id="btn-demo" type="button" class="secondary">Demo data</button>
+      <button id="btn-stop" type="button" class="secondary">Disconnect</button>
+      <p id="conn-msg" class="hint"></p>
+    </section>
+
+    <section id="banner" class="banner waiting" role="status" aria-live="polite">WAITING FOR DATA</section>
+
+    <section class="grid">
+      <article class="card"><h2>Temperature</h2><p id="temp-value" class="metric">--</p></article>
+      <article class="card"><h2>Humidity</h2><p id="humidity-value" class="metric">--</p></article>
+      <article class="card"><h2>Illumination (raw ADC, 0-4095)</h2><p id="light-value" class="metric">--</p></article>
+      <article class="card"><h2>Model confidence</h2><p id="confidence-value" class="metric">--</p></article>
+      <article class="card"><h2>DSP time</h2><p id="dsp-value" class="metric">--</p></article>
+      <article class="card"><h2>Inference time</h2><p id="nn-value" class="metric">--</p></article>
+    </section>
+
+    <section class="panel">
+      <h2>Inference log</h2>
+      <pre id="log" class="log"></pre>
+    </section>
+
+    <section class="panel">
+      <h2>Latest payload</h2>
+      <pre id="raw-json">{}</pre>
+    </section>
+  </main>
+
+  <script src="telemetry.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

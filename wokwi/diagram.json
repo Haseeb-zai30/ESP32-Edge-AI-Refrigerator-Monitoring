@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "author": "Uri Shaked",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    {
+      "type": "wokwi-photoresistor-sensor",
+      "id": "ldr1",
+      "top": 41.6,
+      "left": -258.4,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-dht22",
+      "id": "dht1",
+      "top": -172.5,
+      "left": 23.4,
+      "attrs": { "temperature": "3.2", "humidity": "60" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "ldr1:VCC", "esp:5V", "red", [ "h28.8", "v144" ] ],
+    [
+      "ldr1:GND",
+      "esp:GND.2",
+      "black",
+      [ "h19.2", "v143.6", "h0", "v19.2", "h211.2", "v-201.6" ]
+    ],
+    [ "ldr1:AO", "esp:34", "green", [ "h48", "v-19.9" ] ],
+    [ "dht1:VCC", "ldr1:VCC", "red", [ "v9.6", "h-124.8", "v105.6" ] ],
+    [ "dht1:SDA", "esp:15", "green", [ "v28.8", "h124.9", "v76.8" ] ],
+    [ "dht1:GND", "esp:GND.2", "black", [ "v19.2", "h67.2", "v57.6" ] ]
+  ],
+  "dependencies": {}
+}
